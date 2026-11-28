@@ -720,6 +720,29 @@ void HWDeviceDRM::InitializeConfigs() {
       connector_info_.modes.push_back(mode_item);
     }
   }
+
+  // Reserve video-mode 30 Hz AOD timing privately so SurfaceFlinger only sees
+  // normal active refresh rates (e.g. 60/90/120 Hz) while DOZE/AOD uses 30 Hz.
+  has_doze_mode_ = false;
+  doze_mode_active_ = false;
+  if (disp_type_ == sde_drm::DRMDisplayType::PERIPHERAL &&
+      connector_info_.panel_mode != sde_drm::DRMPanelMode::COMMAND &&
+      connector_info_.modes.size() > 1) {
+    auto it = std::find_if(connector_info_.modes.begin(), connector_info_.modes.end(),
+                           [](const sde_drm::DRMModeInfo &m) {
+                             return (m.cur_panel_mode & DRM_MODE_FLAG_VID_MODE_PANEL) &&
+                                    m.mode.vrefresh == 30;
+                           });
+    if (it != connector_info_.modes.end()) {
+      doze_mode_ = *it;
+      has_doze_mode_ = true;
+      connector_info_.modes.erase(it);
+      DLOGI("Reserved private %dx%d@%dHz mode for video-mode DOZE on display %d-%d",
+            doze_mode_.mode.hdisplay, doze_mode_.mode.vdisplay, doze_mode_.mode.vrefresh,
+            display_id_, disp_type_);
+    }
+  }
+
   // Update current mode with preferred mode
   for (uint32_t mode_index = 0; mode_index < connector_info_.modes.size(); mode_index++) {
       if (connector_info_.modes[mode_index].mode.type & DRM_MODE_TYPE_PREFERRED) {
@@ -1200,6 +1223,13 @@ DisplayError HWDeviceDRM::PowerOn(const HWQosData &qos_data, SyncPoints *sync_po
   int64_t release_fence_fd = -1;
   int64_t retire_fence_fd = -1;
 
+  if (doze_mode_active_ || (has_doze_mode_ && last_power_mode_ == DRMPowerMode::OFF)) {
+    drmModeModeInfo current_mode = connector_info_.modes[current_mode_index_].mode;
+    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode);
+    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
+                              connector_info_.modes[current_mode_index_].curr_compression_mode);
+  }
+
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, 1);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, DRMPowerMode::ON);
   drm_atomic_intf_->Perform(DRMOps::CRTC_GET_RELEASE_FENCE, token_.crtc_id, &release_fence_fd);
@@ -1221,6 +1251,7 @@ DisplayError HWDeviceDRM::PowerOn(const HWQosData &qos_data, SyncPoints *sync_po
   sync_points->release_fence = Fence::Create(INT(release_fence_fd), "release_power_on");
   DLOGD_IF(kTagDriverConfig, "RELEASE fence: fd: %d", INT(release_fence_fd));
   pending_power_state_ = kPowerStateNone;
+  doze_mode_active_ = false;
 
   last_power_mode_ = DRMPowerMode::ON;
 
@@ -1249,7 +1280,7 @@ DisplayError HWDeviceDRM::PowerOff(bool teardown, SyncPoints *sync_points) {
   ClearSolidfillStages();
   int64_t retire_fence_fd = -1;
   drmModeModeInfo current_mode = connector_info_.modes[current_mode_index_].mode;
-  if (!IsSeamlessTransition()) {
+  if (!IsSeamlessTransition() || doze_mode_active_) {
     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode);
   }
   if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
@@ -1281,6 +1312,7 @@ DisplayError HWDeviceDRM::PowerOff(bool teardown, SyncPoints *sync_points) {
 
   sync_points->retire_fence = Fence::Create(INT(retire_fence_fd), "retire_power_off");
   pending_power_state_ = kPowerStateNone;
+  doze_mode_active_ = false;
 
   last_power_mode_ = DRMPowerMode::OFF;
 
@@ -1301,8 +1333,12 @@ DisplayError HWDeviceDRM::Doze(const HWQosData &qos_data, SyncPoints *sync_point
   int64_t retire_fence_fd = -1;
 
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_CRTC, token_.conn_id, token_.crtc_id);
-  drmModeModeInfo current_mode = connector_info_.modes[current_mode_index_].mode;
-  drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode);
+  const sde_drm::DRMModeInfo &target_mode =
+      has_doze_mode_ ? doze_mode_ : connector_info_.modes[current_mode_index_];
+  drmModeModeInfo doze_mode = target_mode.mode;
+  drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &doze_mode);
+  drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
+                            target_mode.curr_compression_mode);
 
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, 1);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, DRMPowerMode::DOZE);
@@ -1324,6 +1360,7 @@ DisplayError HWDeviceDRM::Doze(const HWQosData &qos_data, SyncPoints *sync_point
   sync_points->retire_fence = Fence::Create(INT(retire_fence_fd), "retire_doze");
   sync_points->release_fence = Fence::Create(release_fence_fd, "release_doze");
   DLOGD_IF(kTagDriverConfig, "RELEASE fence: fd: %d", INT(release_fence_fd));
+  doze_mode_active_ = has_doze_mode_;
 
   last_power_mode_ = DRMPowerMode::DOZE;
 
@@ -1343,10 +1380,16 @@ DisplayError HWDeviceDRM::DozeSuspend(const HWQosData &qos_data, SyncPoints *syn
   int64_t release_fence_fd = -1;
   int64_t retire_fence_fd = -1;
 
-  if (first_cycle_) {
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_CRTC, token_.conn_id, token_.crtc_id);
-    drmModeModeInfo current_mode = connector_info_.modes[current_mode_index_].mode;
-    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode);
+  if (first_cycle_ || (has_doze_mode_ && !doze_mode_active_)) {
+    if (first_cycle_) {
+      drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_CRTC, token_.conn_id, token_.crtc_id);
+    }
+    const sde_drm::DRMModeInfo &target_mode =
+        has_doze_mode_ ? doze_mode_ : connector_info_.modes[current_mode_index_];
+    drmModeModeInfo doze_mode = target_mode.mode;
+    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &doze_mode);
+    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
+                              target_mode.curr_compression_mode);
   }
   if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
     drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id,
@@ -1371,6 +1414,9 @@ DisplayError HWDeviceDRM::DozeSuspend(const HWQosData &qos_data, SyncPoints *syn
   DLOGD_IF(kTagDriverConfig, "RELEASE fence: fd: %d", INT(release_fence_fd));
 
   pending_power_state_ = kPowerStateNone;
+  if (has_doze_mode_) {
+    doze_mode_active_ = true;
+  }
 
   last_power_mode_ = DRMPowerMode::DOZE_SUSPEND;
 
@@ -1745,8 +1791,21 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
     }
   }
 
-  // Set CRTC mode, only if display config changes
-  if (first_cycle_ || vrefresh_ || update_mode_) {
+  // Set CRTC mode, only if display config or DOZE 30 Hz mode changes
+  bool enter_doze_mode = has_doze_mode_ && !first_cycle_ &&
+                         (pending_power_state_ == kPowerStateDoze ||
+                          pending_power_state_ == kPowerStateDozeSuspend);
+  bool exit_doze_mode = doze_mode_active_ && !first_cycle_ &&
+                        pending_power_state_ == kPowerStateOn;
+  bool stay_in_doze_mode = doze_mode_active_ && !first_cycle_ &&
+                           pending_power_state_ == kPowerStateNone;
+
+  if (enter_doze_mode) {
+    drmModeModeInfo doze_mode = doze_mode_.mode;
+    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &doze_mode);
+    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
+                              doze_mode_.curr_compression_mode);
+  } else if (exit_doze_mode || (!stay_in_doze_mode && (first_cycle_ || vrefresh_ || update_mode_))) {
     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode.mode);
     drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
                               current_mode.curr_compression_mode);
@@ -2020,6 +2079,13 @@ DisplayError HWDeviceDRM::AtomicCommit(HWLayersInfo *hw_layers_info) {
   first_cycle_ = false;
   update_mode_ = false;
   hw_layers_info->updates_mask = 0;
+  if (has_doze_mode_ && (pending_power_state_ == kPowerStateDoze ||
+                         pending_power_state_ == kPowerStateDozeSuspend)) {
+    doze_mode_active_ = true;
+  } else if (pending_power_state_ == kPowerStateOn ||
+             pending_power_state_ == kPowerStateOff) {
+    doze_mode_active_ = false;
+  }
   pending_power_state_ = kPowerStateNone;
   pending_cwb_teardown_ = false;
   // Inherently a real commit ensures null commit properties have happened, so update the member

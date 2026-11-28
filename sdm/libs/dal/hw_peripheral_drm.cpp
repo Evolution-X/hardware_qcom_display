@@ -172,7 +172,8 @@ DisplayError HWPeripheralDRM::SetJitterConfig(uint32_t jitter_type, float value,
 }
 
 DisplayError HWPeripheralDRM::SetDynamicDSIClock(uint64_t bit_clk_rate) {
-  if (last_power_mode_ == DRMPowerMode::DOZE_SUSPEND || last_power_mode_ == DRMPowerMode::OFF) {
+  if (last_power_mode_ == DRMPowerMode::DOZE_SUSPEND || last_power_mode_ == DRMPowerMode::OFF ||
+      doze_mode_active_) {
     return kErrorNotSupported;
   }
 
