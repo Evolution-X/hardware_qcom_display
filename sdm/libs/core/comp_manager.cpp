@@ -104,6 +104,10 @@ DisplayError CompManager::Init(const HWResourceInfo &hw_res_info,
   buffer_allocator_ = buffer_allocator;
   extension_intf_ = extension_intf;
 
+  int disable_system_load_check = 0;
+  Debug::GetProperty(DISABLE_SYSTEM_LOAD_CHECK, &disable_system_load_check);
+  disable_system_load_check_ = (disable_system_load_check == 1);
+
   return error;
 }
 
@@ -943,6 +947,9 @@ DisplayError CompManager::GetDefaultQosData(Handle display_ctx, HWQosData *qos_d
 
 DisplayError CompManager::HandleCwbFrequencyBoost(bool isRequest) {
   std::lock_guard<std::recursive_mutex> obj(comp_mgr_mutex_);
+  if (disable_system_load_check_) {
+    return kErrorNone;
+  }
   DisplayError error = kErrorNone;
   error = resource_intf_->Perform(ResourceInterface::kCmdSetCwbBoost, &isRequest);
   return error;

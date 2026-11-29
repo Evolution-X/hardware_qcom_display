@@ -185,6 +185,7 @@ class CompManager : public CwbCallback {
   bool demura_enabled_ = false;
   std::map<int32_t /* display_id */, bool> display_demura_status_;
   SecureEvent secure_event_ = kSecureEventMax;
+  bool disable_system_load_check_ = false;
 };
 
 }  // namespace sdm
