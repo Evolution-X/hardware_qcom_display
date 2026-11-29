@@ -715,14 +715,14 @@ void HWCSession::CWB::ProcessCWBStatus(int dpy_index) {
     // Notify to client, when notification is received successfully for expected input buffer.
     NotifyCWBStatus(cwb_node->notified_status, cwb_node);
   }
-  DLOGI("CWB queue is empty. Display: %d", dpy_index);
+  DLOGV("CWB queue is empty. Display: %d", dpy_index);
 }
 
 void HWCSession::CWB::NotifyCWBStatus(int status, std::shared_ptr<QueueNode> cwb_node) {
   // Notify client about buffer status and erase the node from pending request queue.
   std::shared_ptr<IDisplayConfigCallback> callback = cwb_node->callback;
   if (callback) {
-    DLOGI("Notify the client about buffer status %d.", status);
+    DLOGV("Notify the client about buffer status %d.", status);
     callback->notifyCWBBufferDone(status, ::android::dupToAidl(cwb_node->buffer));
   }
 
