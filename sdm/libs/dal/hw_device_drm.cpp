@@ -1796,7 +1796,8 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
                          (pending_power_state_ == kPowerStateDoze ||
                           pending_power_state_ == kPowerStateDozeSuspend);
   bool exit_doze_mode = doze_mode_active_ && !first_cycle_ &&
-                        pending_power_state_ == kPowerStateOn;
+                        (pending_power_state_ == kPowerStateOn ||
+                         pending_power_state_ == kPowerStateOff);
   bool stay_in_doze_mode = doze_mode_active_ && !first_cycle_ &&
                            pending_power_state_ == kPowerStateNone;
 
