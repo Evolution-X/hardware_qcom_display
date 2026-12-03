@@ -1784,7 +1784,8 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
     last_power_mode_ = DRMPowerMode::ON;
   } else if (pending_power_state_ != kPowerStateNone && !validate) {
     DRMPowerMode power_mode;
-    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, 1);
+    uint32_t crtc_active = (pending_power_state_ == kPowerStateOff) ? 0 : 1;
+    drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, crtc_active);
     if (GetDRMPowerMode(pending_power_state_, &power_mode) == kErrorNone) {
       drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, power_mode);
       last_power_mode_ = power_mode;
@@ -1808,8 +1809,10 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
                               doze_mode_.curr_compression_mode);
   } else if (exit_doze_mode || (!stay_in_doze_mode && (first_cycle_ || vrefresh_ || update_mode_))) {
     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode.mode);
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
-                              current_mode.curr_compression_mode);
+    if (pending_power_state_ != kPowerStateOff) {
+      drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
+                                current_mode.curr_compression_mode);
+    }
   }
 
   if (!validate && (hw_layers_info->set_idle_time_ms >= 0)) {
