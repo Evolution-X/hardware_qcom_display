@@ -31,6 +31,7 @@
 #include <hidl/MQDescriptor.h>
 #include <hidl/Status.h>
 #include <log/log.h>
+#include <mutex>
 #include <unordered_set>
 #include <unordered_map>
 #include <vector>
