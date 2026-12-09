@@ -44,6 +44,7 @@
 #include <private/panel_feature_property_intf.h>
 #include <private/panel_feature_factory_intf.h>
 #include <private/hw_events_interface.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -318,6 +319,7 @@ class DisplayBuiltIn : public DisplayBase, HWEventHandler, DppsPropIntf {
   bool lower_fps_ = false;
   bool cwb_buffer_initialized_ = false;
   bool enable_brightness_drm_prop_ = false;
+  std::atomic<int> last_brightness_level_{-1};
 };
 
 }  // namespace sdm

@@ -1234,12 +1234,7 @@ DisplayError HWDeviceDRM::PowerOn(const HWQosData &qos_data, SyncPoints *sync_po
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, DRMPowerMode::ON);
   drm_atomic_intf_->Perform(DRMOps::CRTC_GET_RELEASE_FENCE, token_.crtc_id, &release_fence_fd);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_GET_RETIRE_FENCE, token_.conn_id, &retire_fence_fd);
-  if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id,
-                              cached_brightness_level_);
-    current_brightness_ = cached_brightness_level_;
-    cached_brightness_level_ = -1;
-  }
+  CommitPendingBrightness();
 
   int ret = NullCommit(false /* synchronous */, true /* retain_planes */);
   if (ret) {
@@ -1283,12 +1278,7 @@ DisplayError HWDeviceDRM::PowerOff(bool teardown, SyncPoints *sync_points) {
   if (!IsSeamlessTransition() || doze_mode_active_) {
     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode);
   }
-  if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id,
-                              cached_brightness_level_);
-    current_brightness_ = cached_brightness_level_;
-    cached_brightness_level_ = -1;
-  }
+  CommitPendingBrightness();
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, DRMPowerMode::OFF);
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, 0);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_GET_RETIRE_FENCE, token_.conn_id, &retire_fence_fd);
@@ -1344,12 +1334,7 @@ DisplayError HWDeviceDRM::Doze(const HWQosData &qos_data, SyncPoints *sync_point
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, DRMPowerMode::DOZE);
   drm_atomic_intf_->Perform(DRMOps::CRTC_GET_RELEASE_FENCE, token_.crtc_id, &release_fence_fd);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_GET_RETIRE_FENCE, token_.conn_id, &retire_fence_fd);
-  if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id,
-                              cached_brightness_level_);
-    current_brightness_ = cached_brightness_level_;
-    cached_brightness_level_ = -1;
-  }
+  CommitPendingBrightness();
 
   int ret = NullCommit(false /* synchronous */, true /* retain_planes */);
   if (ret) {
@@ -1391,15 +1376,10 @@ DisplayError HWDeviceDRM::DozeSuspend(const HWQosData &qos_data, SyncPoints *syn
     drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_DSC_MODE, token_.conn_id,
                               target_mode.curr_compression_mode);
   }
-  if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id,
-                              cached_brightness_level_);
-    current_brightness_ = cached_brightness_level_;
-    cached_brightness_level_ = -1;
-  }
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, 1);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id,
                             DRMPowerMode::DOZE_SUSPEND);
+  CommitPendingBrightness();
   drm_atomic_intf_->Perform(DRMOps::CRTC_GET_RELEASE_FENCE, token_.crtc_id, &release_fence_fd);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_GET_RETIRE_FENCE, token_.conn_id, &retire_fence_fd);
 
@@ -1421,6 +1401,17 @@ DisplayError HWDeviceDRM::DozeSuspend(const HWQosData &qos_data, SyncPoints *syn
   last_power_mode_ = DRMPowerMode::DOZE_SUSPEND;
 
   return kErrorNone;
+}
+
+void HWDeviceDRM::CommitPendingBrightness() {
+  if (!enable_brightness_drm_prop_) {
+    return;
+  }
+  int level = cached_brightness_level_.exchange(-1);
+  if (level != -1) {
+    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id, level);
+    current_brightness_.store(level);
+  }
 }
 
 void HWDeviceDRM::SetQOSData(const HWQosData &qos_data) {
@@ -1510,13 +1501,6 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
     // Used in 1 cases:
     // 1. Since driver doesnt clear the SSPP luts during the adb shell stop/start, clear once
     drm_atomic_intf_->Perform(sde_drm::DRMOps::PLANES_RESET_LUT, token_.crtc_id);
-  }
-
-  if (enable_brightness_drm_prop_ && cached_brightness_level_ != -1) {
-    drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id,
-                              cached_brightness_level_);
-    current_brightness_ = cached_brightness_level_;
-    cached_brightness_level_ = -1;
   }
 
   for (uint32_t i = 0; i < hw_layer_count; i++) {
@@ -1790,6 +1774,10 @@ void HWDeviceDRM::SetupAtomic(Fence::ScopedRef &scoped_ref, HWLayersInfo *hw_lay
       drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, power_mode);
       last_power_mode_ = power_mode;
     }
+  }
+
+  if (!validate) {
+    CommitPendingBrightness();
   }
 
   // Set CRTC mode, only if display config or DOZE 30 Hz mode changes
