@@ -801,8 +801,13 @@ Error AidlComposerClient::CommandEngine::execute(const std::vector<DisplayComman
   mCommandIndex = 0;
 
   for (const auto &displayCmd : commands) {
-    ExecuteCommand(displayCmd.brightness, &CommandEngine::executeSetDisplayBrightness,
-                   displayCmd.display, *displayCmd.brightness);
+    if (displayCmd.brightness) {
+      const bool has_commit_cmd = displayCmd.validateDisplay || displayCmd.presentDisplay ||
+                                  displayCmd.presentOrValidateDisplay;
+      sdm::HWCDisplay::ScopedSuppressRefresh suppress_refresh(has_commit_cmd);
+      ExecuteCommand(displayCmd.brightness, &CommandEngine::executeSetDisplayBrightness,
+                     displayCmd.display, *displayCmd.brightness);
+    }
     for (const auto &layerCmd : displayCmd.layers) {
       ExecuteCommand(layerCmd.cursorPosition, &CommandEngine::executeSetLayerCursorPosition,
                      displayCmd.display, layerCmd.layer, *layerCmd.cursorPosition);

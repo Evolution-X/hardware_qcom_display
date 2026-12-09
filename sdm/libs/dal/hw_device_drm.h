@@ -283,6 +283,7 @@ class HWDeviceDRM : public HWInterface {
   DisplayError GetPanelBlMaxLvl(uint32_t *bl_max);
   DisplayError SetPPConfig(void *payload, size_t size);
   DisplayError GetQsyncFps(uint32_t *qsync_fps) { return kErrorNotSupported; }
+  void CommitPendingBrightness();
 
   class Registry {
    public:
@@ -374,8 +375,8 @@ class HWDeviceDRM : public HWInterface {
   static std::mutex cwb_state_lock_;  // cwb state lock. Set before accesing or updating cwb_config_
   uint32_t transfer_time_updated_ = 0;
   bool enable_brightness_drm_prop_ = false;
-  int cached_brightness_level_ = -1;
-  int current_brightness_ = -1;
+  std::atomic<int> cached_brightness_level_{-1};
+  std::atomic<int> current_brightness_{-1};
 
  private:
   void GetCWBCapabilities();

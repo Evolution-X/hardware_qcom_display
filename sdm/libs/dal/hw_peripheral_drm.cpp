@@ -628,9 +628,7 @@ DisplayError HWPeripheralDRM::Doze(const HWQosData &qos_data, SyncPoints *sync_p
   if (err != kErrorNone) {
     return err;
   }
-  if (first_cycle_) {
-    active_ = true;
-  }
+  active_ = true;
   SetTUIState();
   return kErrorNone;
 }
@@ -739,7 +737,7 @@ DisplayError HWPeripheralDRM::SetPanelBrightness(int level) {
 
   if (enable_brightness_drm_prop_) {
     // set brightness through drm property
-    cached_brightness_level_ = level;
+    cached_brightness_level_.store(level);
     return kErrorNone;
   }
 
@@ -788,8 +786,17 @@ DisplayError HWPeripheralDRM::GetPanelBrightness(int *level) {
   }
 
   if (enable_brightness_drm_prop_) {
-    *level = current_brightness_;
-    return kErrorNone;
+    int pending = cached_brightness_level_.load();
+    if (pending >= 0) {
+      *level = pending;
+      return kErrorNone;
+    }
+    int current = current_brightness_.load();
+    if (current >= 0) {
+      *level = current;
+      return kErrorNone;
+    }
+    // Before the first atomic brightness commit, fall back to reading sysfs.
   }
 
   if (brightness_base_path_.empty()) {

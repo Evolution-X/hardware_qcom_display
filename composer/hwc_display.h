@@ -338,6 +338,19 @@ class HWCDisplay : public DisplayEventHandler {
   virtual DisplayError GetSupportedDSIClock(std::vector<uint64_t> *bitclk) {
     return kErrorNotSupported;
   }
+  class ScopedSuppressRefresh {
+   public:
+    explicit ScopedSuppressRefresh(bool suppress) : prev_(suppress_brightness_refresh_) {
+      if (suppress) {
+        suppress_brightness_refresh_ = true;
+      }
+    }
+    ~ScopedSuppressRefresh() { suppress_brightness_refresh_ = prev_; }
+
+   private:
+    bool prev_;
+  };
+
   virtual HWC3::Error UpdateDisplayId(Display id) { return HWC3::Error::Unsupported; }
   virtual HWC3::Error SetPendingRefresh() { return HWC3::Error::Unsupported; }
   virtual HWC3::Error SetPanelBrightness(float brightness) { return HWC3::Error::Unsupported; }
@@ -445,6 +458,7 @@ class HWCDisplay : public DisplayEventHandler {
   // Maximum number of layers supported by display manager.
   static const uint32_t kMaxLayerCount = 32;
   static bool mmrm_restricted_;
+  static thread_local bool suppress_brightness_refresh_;
   HWCDisplay(CoreInterface *core_intf, BufferAllocator *buffer_allocator, HWCCallbacks *callbacks,
              HWCDisplayEventHandler *event_handler, qService::QService *qservice, DisplayType type,
              Display id, int32_t sdm_id, DisplayClass display_class);

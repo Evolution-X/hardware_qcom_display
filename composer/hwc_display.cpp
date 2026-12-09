@@ -60,6 +60,7 @@ using aidl::android::hardware::graphics::common::StandardMetadataType;
 namespace sdm {
 
 bool HWCDisplay::mmrm_restricted_ = false;
+thread_local bool HWCDisplay::suppress_brightness_refresh_ = false;
 uint32_t HWCDisplay::throttling_refresh_rate_ = 60;
 
 bool NeedsToneMap(const LayerStack &layer_stack) {
@@ -1496,6 +1497,9 @@ DisplayError HWCDisplay::VSync(const DisplayEventVSync &vsync) {
 }
 
 DisplayError HWCDisplay::Refresh() {
+  if (suppress_brightness_refresh_) {
+    return kErrorNone;
+  }
   callbacks_->Refresh(id_);
   return kErrorNone;
 }

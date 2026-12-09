@@ -962,6 +962,7 @@ DisplayError DisplayBuiltIn::PostCommit(HWLayersInfo *hw_layers_info) {
 
   if (pending_brightness_) {
     Fence::Wait(retire_fence_);
+    last_brightness_level_.store(-1);
     SetPanelBrightness(cached_brightness_);
     pending_brightness_ = false;
   }
@@ -1088,6 +1089,8 @@ DisplayError DisplayBuiltIn::SetDisplayState(DisplayState state, bool teardown,
     return error;
   }
 
+  last_brightness_level_.store(-1);
+
   if (secure_event_ == kTUITransitionEnd && state == kStateOff) {
     SetPanelBrightness(cached_brightness_);
     pending_brightness_ = false;
@@ -1209,14 +1212,24 @@ DisplayError DisplayBuiltIn::SetPanelBrightness(float brightness) {
     level_remainder = t - level;
   }
 
-  DisplayError err = hw_intf_->SetPanelBrightness(level);
-  if (enable_brightness_drm_prop_) {
-    event_handler_->Refresh();
+  const bool panel_on = (active_ && state_ != kStateOff);
+  if (enable_brightness_drm_prop_ && panel_on && !pending_brightness_ &&
+      last_brightness_level_.load() == level) {
+    level_remainder_ = level_remainder;
+    return kErrorNone;
   }
+
+  DisplayError err = hw_intf_->SetPanelBrightness(level);
   if (err == kErrorNone) {
     level_remainder_ = level_remainder;
     pending_brightness_ = false;
     comp_manager_->SetBacklightLevel(display_comp_ctx_, level);
+    if (panel_on) {
+      last_brightness_level_.store(level);
+      if (enable_brightness_drm_prop_) {
+        event_handler_->Refresh();
+      }
+    }
     DLOGI_IF(kTagDisplay, "Setting brightness to level %d (%f percent)", level,
              brightness * 100);
   } else if (err == kErrorDeferred) {
@@ -1225,6 +1238,7 @@ DisplayError DisplayBuiltIn::SetPanelBrightness(float brightness) {
     // deferment of brightness operation if DAL reports defer use case.
     cached_brightness_ = brightness;
     pending_brightness_ = true;
+    last_brightness_level_.store(-1);
     return kErrorNone;
   }
 
