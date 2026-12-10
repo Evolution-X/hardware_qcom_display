@@ -960,11 +960,18 @@ DisplayError DisplayBuiltIn::CommitLocked(LayerStack *layer_stack) {
 DisplayError DisplayBuiltIn::PostCommit(HWLayersInfo *hw_layers_info) {
   DisplayBase::PostCommit(hw_layers_info);
 
-  if (pending_brightness_) {
+  bool replay_brightness = false;
+  {
+    lock_guard<recursive_mutex> obj(brightness_lock_);
+    replay_brightness = pending_brightness_;
+  }
+  if (replay_brightness) {
     Fence::Wait(retire_fence_);
-    last_brightness_level_.store(-1);
-    SetPanelBrightness(cached_brightness_);
-    pending_brightness_ = false;
+    lock_guard<recursive_mutex> obj(brightness_lock_);
+    if (pending_brightness_) {
+      last_brightness_level_.store(-1);
+      SetPanelBrightness(cached_brightness_);
+    }
   }
 
   if (commit_event_enabled_) {

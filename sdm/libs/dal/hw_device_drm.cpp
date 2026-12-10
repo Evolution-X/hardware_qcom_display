@@ -1278,8 +1278,8 @@ DisplayError HWDeviceDRM::PowerOff(bool teardown, SyncPoints *sync_points) {
   if (!IsSeamlessTransition() || doze_mode_active_) {
     drm_atomic_intf_->Perform(DRMOps::CRTC_SET_MODE, token_.crtc_id, &current_mode);
   }
-  CommitPendingBrightness();
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_POWER_MODE, token_.conn_id, DRMPowerMode::OFF);
+  CommitPendingBrightness();
   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_ACTIVE, token_.crtc_id, 0);
   drm_atomic_intf_->Perform(DRMOps::CONNECTOR_GET_RETIRE_FENCE, token_.conn_id, &retire_fence_fd);
 
@@ -1410,7 +1410,21 @@ void HWDeviceDRM::CommitPendingBrightness() {
   int level = cached_brightness_level_.exchange(-1);
   if (level != -1) {
     drm_atomic_intf_->Perform(DRMOps::CONNECTOR_SET_BRIGHTNESS, token_.conn_id, level);
+    in_flight_brightness_ = level;
+  }
+}
+
+void HWDeviceDRM::FinalizePendingBrightness(bool committed) {
+  int level = in_flight_brightness_;
+  if (level == -1) {
+    return;
+  }
+  in_flight_brightness_ = -1;
+  if (committed) {
     current_brightness_.store(level);
+  } else {
+    int expected = -1;
+    cached_brightness_level_.compare_exchange_strong(expected, level);
   }
 }
 
@@ -2000,6 +2014,7 @@ DisplayError HWDeviceDRM::AtomicCommit(HWLayersInfo *hw_layers_info) {
   }
 
   int ret = drm_atomic_intf_->Commit(sync_commit, false /* retain_planes*/);
+  FinalizePendingBrightness(ret == 0);
   shared_ptr<Fence> release_fence = Fence::Create(INT(release_fence_fd), "release");
   shared_ptr<Fence> retire_fence = Fence::Create(INT(retire_fence_fd), "retire");
   if (ret) {
@@ -2945,6 +2960,7 @@ DisplayError HWDeviceDRM::NullCommit(bool synchronous, bool retain_planes) {
   AddDimLayerIfNeeded();
   drm_atomic_intf_->Perform(DRMOps::NULL_COMMIT_PANEL_FEATURES, 0 /* argument is not used */);
   int ret = drm_atomic_intf_->Commit(synchronous , retain_planes);
+  FinalizePendingBrightness(ret == 0);
   if (ret) {
     DLOGE("failed with error %d, crtc=%u", ret, token_.crtc_id);
     return kErrorHardware;
