@@ -284,6 +284,7 @@ class HWDeviceDRM : public HWInterface {
   DisplayError SetPPConfig(void *payload, size_t size);
   DisplayError GetQsyncFps(uint32_t *qsync_fps) { return kErrorNotSupported; }
   void CommitPendingBrightness();
+  void FinalizePendingBrightness(bool committed);
 
   class Registry {
    public:
@@ -377,6 +378,7 @@ class HWDeviceDRM : public HWInterface {
   bool enable_brightness_drm_prop_ = false;
   std::atomic<int> cached_brightness_level_{-1};
   std::atomic<int> current_brightness_{-1};
+  int in_flight_brightness_ = -1;
 
  private:
   void GetCWBCapabilities();
