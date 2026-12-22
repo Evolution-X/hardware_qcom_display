@@ -191,6 +191,7 @@ struct DisplayConfigFixedInfo {
   float average_luminance = 0.0f;      //!< From Panel's average luminance
   float min_luminance = 0.0f;          //!< From Panel's blackness level
   bool partial_update = false;         //!< If display supports Partial Update.
+  bool has_rotator = false;            //!< If the device can rotate layers by 90 degrees.
 };
 
 /*! @brief This structure defines configuration for variable properties of a display device.

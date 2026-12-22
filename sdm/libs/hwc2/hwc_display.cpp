@@ -525,6 +525,7 @@ int HWCDisplay::Init() {
   is_cmd_mode_ = fixed_info.is_cmdmode;
   partial_update_enabled_ = fixed_info.partial_update || (!fixed_info.is_cmdmode);
   client_target_->SetPartialUpdate(partial_update_enabled_);
+  has_rotator_ = fixed_info.has_rotator;
 
   int disable_fast_path = 0;
   HWCDebugHandler::Get()->GetProperty(DISABLE_FAST_PATH, &disable_fast_path);
@@ -743,6 +744,11 @@ void HWCDisplay::BuildLayerStack() {
 
     if (hwc_layer->IsNonIntegralSourceCrop() && !is_secure && !hdr_layer &&
         !layer->flags.single_buffer && !layer->flags.solid_fill) {
+      layer->flags.skip = true;
+    }
+
+    // Without a rotator SDM scans the layer out unrotated. The client cannot read secure buffers.
+    if (layer->transform.rotation == 90.0f && !has_rotator_ && !is_secure) {
       layer->flags.skip = true;
     }
 
